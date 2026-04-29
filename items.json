@@ -1,0 +1,120 @@
+{
+  "tiles": {
+    "0": {
+      "name": "Air",
+      "color": [0, 0, 0],
+      "hardness": -1,
+      "drops": null
+    },
+    "1": {
+      "name": "Grass",
+      "color": [34, 139, 34],
+      "hardness": 0,
+      "drops": "grass_block"
+    },
+    "2": {
+      "name": "Dirt",
+      "color": [139, 90, 43],
+      "hardness": 1,
+      "drops": "dirt_block"
+    },
+    "3": {
+      "name": "Stone",
+      "color": [128, 128, 128],
+      "hardness": 2,
+      "drops": "stone_block"
+    },
+    "4": {
+      "name": "Wood",
+      "color": [184, 134, 11],
+      "hardness": 0,
+      "drops": "wood"
+    },
+    "5": {
+      "name": "Iron Ore",
+      "color": [192, 0, 0],
+      "hardness": 2,
+      "drops": "iron_ore"
+    },
+    "6": {
+      "name": "Crude Workbench",
+      "color": [139, 69, 19],
+      "hardness": 3,
+      "drops": "crude_workbench"
+    }
+  },
+  "items": {
+    "wood": {
+      "name": "Wood",
+      "type": "resource",
+      "tool_power": 0,
+      "stackable": true,
+      "max_stack": 99,
+      "placeable": false
+    },
+    "grass_block": {
+      "name": "Grass Block",
+      "type": "resource",
+      "tool_power": 0,
+      "stackable": true,
+      "max_stack": 99,
+      "placeable": false
+    },
+    "dirt_block": {
+      "name": "Dirt Block",
+      "type": "resource",
+      "tool_power": 0,
+      "stackable": true,
+      "max_stack": 99,
+      "placeable": false
+    },
+    "stone_block": {
+      "name": "Stone Block",
+      "type": "resource",
+      "tool_power": 0,
+      "stackable": true,
+      "max_stack": 99,
+      "placeable": false
+    },
+    "iron_ore": {
+      "name": "Iron Ore",
+      "type": "resource",
+      "tool_power": 0,
+      "stackable": true,
+      "max_stack": 99,
+      "placeable": false
+    },
+    "wooden_pickaxe": {
+      "name": "Wooden Pickaxe",
+      "type": "tool",
+      "tool_power": 1,
+      "stackable": false,
+      "max_stack": 1,
+      "placeable": false
+    },
+    "stone_pickaxe": {
+      "name": "Stone Pickaxe",
+      "type": "tool",
+      "tool_power": 2,
+      "stackable": false,
+      "max_stack": 1,
+      "placeable": false
+    },
+    "wooden_axe": {
+      "name": "Wooden Axe",
+      "type": "tool",
+      "tool_power": 1,
+      "stackable": false,
+      "max_stack": 1,
+      "placeable": false
+    },
+    "crude_workbench": {
+      "name": "Crude Workbench",
+      "type": "workstation",
+      "tool_power": 0,
+      "stackable": true,
+      "max_stack": 99,
+      "placeable": true
+    }
+  }
+}
