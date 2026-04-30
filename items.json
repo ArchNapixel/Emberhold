@@ -31,12 +31,42 @@
       "drops": "wood"
     },
     "5": {
+      "name": "Copper Ore",
+      "color": [184, 115, 51],
+      "hardness": 2,
+      "drops": "copper_ore"
+    },
+    "6": {
+      "name": "Water",
+      "color": [30, 144, 255],
+      "hardness": -1,
+      "drops": null
+    },
+    "7": {
       "name": "Iron Ore",
       "color": [192, 0, 0],
       "hardness": 2,
       "drops": "iron_ore"
     },
-    "6": {
+    "8": {
+      "name": "Gold Ore",
+      "color": [255, 215, 0],
+      "hardness": 3,
+      "drops": "gold_ore"
+    },
+    "9": {
+      "name": "Silver Ore",
+      "color": [192, 192, 192],
+      "hardness": 2,
+      "drops": "silver_ore"
+    },
+    "10": {
+      "name": "Diamond Ore",
+      "color": [100, 149, 237],
+      "hardness": 4,
+      "drops": "diamond_ore"
+    },
+    "11": {
       "name": "Crude Workbench",
       "color": [139, 69, 19],
       "hardness": 3,
@@ -76,8 +106,40 @@
       "max_stack": 99,
       "placeable": false
     },
+    "copper_ore": {
+      "name": "Copper Ore",
+      "type": "resource",
+      "tool_power": 0,
+      "stackable": true,
+      "max_stack": 99,
+      "placeable": false
+    },
     "iron_ore": {
       "name": "Iron Ore",
+      "type": "resource",
+      "tool_power": 0,
+      "stackable": true,
+      "max_stack": 99,
+      "placeable": false
+    },
+    "gold_ore": {
+      "name": "Gold Ore",
+      "type": "resource",
+      "tool_power": 0,
+      "stackable": true,
+      "max_stack": 99,
+      "placeable": false
+    },
+    "silver_ore": {
+      "name": "Silver Ore",
+      "type": "resource",
+      "tool_power": 0,
+      "stackable": true,
+      "max_stack": 99,
+      "placeable": false
+    },
+    "diamond_ore": {
+      "name": "Diamond Ore",
       "type": "resource",
       "tool_power": 0,
       "stackable": true,

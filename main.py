@@ -10,7 +10,7 @@ import pygame
 from typing import Tuple
 import sys
 
-from world import World, TILE_SIZE
+from world import World, TILE_SIZE, TICKS_PER_DAY, PIXEL_SCALE
 from player import Player
 from inventory import Inventory
 
@@ -213,7 +213,7 @@ class Game:
             f"FPS: {fps:.1f}",
             f"Player: ({player_tile_x}, {player_tile_y})",
             f"Held: {held_item} (Power: {tool_power})",
-            f"Day: {self.world.day_count} (Tick: {self.world.current_tick}/{self.world.TICKS_PER_DAY})",
+            f"Day: {self.world.day_count} (Tick: {self.world.current_tick}/{TICKS_PER_DAY})",
             f"Inventory: {sum(1 for s in self.inventory.slots if s)} items",
         ]
 

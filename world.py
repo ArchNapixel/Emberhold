@@ -10,15 +10,36 @@ Manages:
 
 import json
 import os
+import random
 from typing import List, Optional, Dict, Any
 from dataclasses import dataclass
+from opensimplex import OpenSimplex
 
 # Constants
 WORLD_WIDTH = 100
 WORLD_HEIGHT = 75
-TILE_SIZE = 16  # pixels
+PIXEL_SCALE = 2  # All sprites are scaled 2x (1 native pixel = 2x2 display pixels)
+TILE_SIZE = 16  # Display size: 8 native pixels × 2 scale = 16 pixels
 TICKS_PER_DAY = 1200  # At 60 FPS, ~20 minutes per game day
 SAVE_FILE = "world_save.json"
+
+# Terrain generation constants (Terraria-style)
+SURFACE_LEVEL = 10  # Y coordinate where surface starts
+DIRT_LAYER_THICKNESS = 8  # How many tiles of dirt below grass
+NOISE_SCALE = 0.08  # Lower = more zoomed out (gentler hills)
+HEIGHT_VARIATION = 6  # Max pixels surface can vary
+CAVE_NOISE_SCALE = 0.12  # Scale for cave carving noise
+CAVE_THRESHOLD = 0.35  # Noise value above this = carve as cave
+WATER_LEVEL = 15  # Y coordinate where water starts pooling
+
+# Ore depth ranges (Y coordinate thresholds)
+ORE_DEPTHS = {
+    "copper": (SURFACE_LEVEL + DIRT_LAYER_THICKNESS, 60),      # Shallow
+    "iron": (SURFACE_LEVEL + DIRT_LAYER_THICKNESS, 80),         # Shallow-medium
+    "gold": (40, 120),                                            # Medium
+    "silver": (40, 120),                                          # Medium
+    "diamond": (100, WORLD_HEIGHT),                              # Very deep
+}
 
 
 @dataclass
@@ -45,59 +66,141 @@ class World:
         self.tile_grid: List[List[int]] = []  # 2D array of tile IDs
         self.current_tick = 0
         self.day_count = 0
+        self.seed = None  # World seed for reproducible generation
         
         # Initialize or load world
         if os.path.exists(SAVE_FILE):
             self.load(SAVE_FILE)
         else:
+            self.seed = random.randint(0, 2**31 - 1)  # Generate random seed
             self._generate_world()
 
     def _generate_world(self) -> None:
         """
-        Generate a new tile world with grass surface, dirt layer, stone base,
-        and scattered resource nodes (trees, iron ore).
+        Generate a Terraria-style world using Perlin noise.
+        
+        Process:
+        1. Generate surface using noise (rolling hills)
+        2. Fill below surface with grass/dirt/stone layers
+        3. Carve caves using secondary noise
+        4. Place water
+        5. Distribute ores by depth
         """
         # Initialize empty world (all air)
         self.tile_grid = [[0 for _ in range(WORLD_WIDTH)] for _ in range(WORLD_HEIGHT)]
-
-        # Layer 0-1: Grass surface
-        for y in range(2):
-            for x in range(WORLD_WIDTH):
-                self.tile_grid[y][x] = 1  # Grass
-
-        # Layer 2-5: Dirt
-        for y in range(2, 6):
-            for x in range(WORLD_WIDTH):
-                self.tile_grid[y][x] = 2  # Dirt
-
-        # Layer 6+: Stone (rest of world)
-        for y in range(6, WORLD_HEIGHT):
-            for x in range(WORLD_WIDTH):
-                self.tile_grid[y][x] = 3  # Stone
-
-        # Place trees (multi-tile wood blocks) - scattered across surface area
-        tree_positions = [
-            (10, 1), (25, 1), (40, 1), (55, 1), (70, 1)
-        ]
-        for x, y in tree_positions:
-            # Tree is 3 tiles tall
-            if y + 2 < WORLD_HEIGHT:
-                self.tile_grid[y][x] = 4  # Wood
-                self.tile_grid[y + 1][x] = 4
-                self.tile_grid[y + 2][x] = 4
-
-        # Place iron ore veins in stone layer
-        ore_positions = [
-            (15, 10), (15, 11),
-            (35, 12), (35, 13), (36, 12),
-            (60, 15), (60, 16), (61, 15), (61, 16),
-        ]
-        for x, y in ore_positions:
-            if y < WORLD_HEIGHT and x < WORLD_WIDTH:
-                self.tile_grid[y][x] = 5  # Iron ore
-
+        
+        # Create noise generators with world seed
+        surface_noise = OpenSimplex(seed=self.seed)
+        cave_noise = OpenSimplex(seed=self.seed + 1)
+        ore_noise = OpenSimplex(seed=self.seed + 2)
+        
+        # Step 1: Generate surface height map using Perlin noise
+        surface_heights = []
+        for x in range(WORLD_WIDTH):
+            noise_value = surface_noise.noise2(x * NOISE_SCALE, 0)
+            # Normalize noise to 0-1 range and apply height variation
+            height = SURFACE_LEVEL + int((noise_value + 1) / 2 * HEIGHT_VARIATION)
+            surface_heights.append(max(SURFACE_LEVEL - HEIGHT_VARIATION // 2, 
+                                      min(SURFACE_LEVEL + HEIGHT_VARIATION // 2, height)))
+        
+        # Step 2: Fill world based on surface height
+        for x in range(WORLD_WIDTH):
+            surface_y = surface_heights[x]
+            
+            for y in range(WORLD_HEIGHT):
+                if y < surface_y:
+                    # Air above surface
+                    self.tile_grid[y][x] = 0
+                elif y == surface_y:
+                    # Grass at surface
+                    self.tile_grid[y][x] = 1
+                elif y < surface_y + DIRT_LAYER_THICKNESS:
+                    # Dirt below surface
+                    self.tile_grid[y][x] = 2
+                else:
+                    # Stone deeper down
+                    self.tile_grid[y][x] = 3
+        
+        # Step 3: Carve caves using secondary noise
+        for x in range(WORLD_WIDTH):
+            for y in range(WORLD_HEIGHT):
+                if self.tile_grid[y][x] != 0:  # Not air yet
+                    # Only carve caves in dirt/stone layers (below surface + grass)
+                    surface_y = surface_heights[x]
+                    if y > surface_y + 1:  # Don't carve grass or immediate dirt
+                        cave_value = cave_noise.noise2(x * CAVE_NOISE_SCALE, y * CAVE_NOISE_SCALE)
+                        if cave_value > CAVE_THRESHOLD:
+                            self.tile_grid[y][x] = 0  # Carve as air (cave)
+        
+        # Step 4: Place water
+        self._place_water(surface_heights)
+        
+        # Step 5: Distribute ores by depth
+        self._place_ores(ore_noise, surface_heights)
+        
+        # Step 6: Place trees on grass surface
+        self._place_trees(surface_heights)
+        
         self.current_tick = 0
         self.day_count = 1
+
+    def _place_water(self, surface_heights: List[int]) -> None:
+        """Place water at and below water level, and in low valleys."""
+        for x in range(WORLD_WIDTH):
+            for y in range(WORLD_HEIGHT):
+                # Place water at water level and below if it's air
+                if y >= WATER_LEVEL and self.tile_grid[y][x] == 0:
+                    # Check if this should be water (not in a cave that's far below surface)
+                    surface_y = surface_heights[x]
+                    if y < surface_y + 20:  # Only water near surface/upper caves
+                        self.tile_grid[y][x] = 6  # Water
+
+    def _place_ores(self, ore_noise: OpenSimplex, surface_heights: List[int]) -> None:
+        """Place ores using noise-based clustering by depth."""
+        # Map tile IDs to ore type (must match items.json)
+        ore_tile_ids = {
+            "copper": 5,
+            "iron": 7,
+            "gold": 8,
+            "silver": 9,
+            "diamond": 10,
+        }
+        
+        # Get ore definitions from database
+        ore_types = [ ore_type for ore_type in ORE_DEPTHS.keys() 
+                     if ore_type in ore_tile_ids]
+        
+        for x in range(WORLD_WIDTH):
+            for y in range(WORLD_HEIGHT):
+                # Only place ore in stone
+                if self.tile_grid[y][x] != 3:
+                    continue
+                
+                # Check each ore type
+                for ore_type in ore_types:
+                    min_depth, max_depth = ORE_DEPTHS[ore_type]
+                    
+                    # Check if this tile is in the depth range for this ore
+                    if min_depth <= y < max_depth:
+                        # Use noise for ore clustering (sparse placement)
+                        ore_value = ore_noise.noise2(x * 0.2, y * 0.2)
+                        
+                        # Cluster size varies by ore rarity (deeper = rarer)
+                        cluster_threshold = 0.5 - (y / WORLD_HEIGHT) * 0.2
+                        
+                        if ore_value > cluster_threshold:
+                            self.tile_grid[y][x] = ore_tile_ids[ore_type]
+                            break  # Don't place multiple ore types at same location
+
+    def _place_trees(self, surface_heights: List[int]) -> None:
+        """Place trees randomly on grass surface."""
+        for x in range(10, WORLD_WIDTH - 10, 15):  # Scattered across surface
+            surface_y = surface_heights[x]
+            if surface_y + 3 < WORLD_HEIGHT:
+                # Place 3-tile tall tree
+                self.tile_grid[surface_y + 1][x] = 4  # Wood
+                self.tile_grid[surface_y + 2][x] = 4
+                self.tile_grid[surface_y + 3][x] = 4
 
     def get_tile(self, x: int, y: int) -> int:
         """
@@ -167,6 +270,7 @@ class World:
                 "tile_grid": self.tile_grid,
                 "current_tick": self.current_tick,
                 "day_count": self.day_count,
+                "seed": self.seed,
             }
             with open(filename, 'w') as f:
                 json.dump(data, f, indent=2)
@@ -187,6 +291,7 @@ class World:
             self.tile_grid = data["tile_grid"]
             self.current_tick = data["current_tick"]
             self.day_count = data["day_count"]
+            self.seed = data.get("seed", None)  # For backwards compatibility
             return True
         except Exception as e:
             print(f"Error loading world: {e}")

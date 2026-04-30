@@ -14,8 +14,10 @@ from typing import Tuple, Optional
 import pygame
 
 # Constants
-PLAYER_WIDTH = 14
-PLAYER_HEIGHT = 22
+# Sprite dimensions (native pixels - displayed at 2x scale)
+PLAYER_WIDTH = 14  # native pixels (displays as 28 pixels)
+PLAYER_HEIGHT = 22  # native pixels (displays as 44 pixels)
+PIXEL_SCALE = 2  # All sprites are 2x scaled (1 native pixel = 2x2 display pixels)
 GRAVITY = 0.6
 MAX_FALL_SPEED = 20
 JUMP_POWER = 10
@@ -57,13 +59,13 @@ class Player:
         self.mine_cooldown = 0
         self.place_cooldown = 0
 
-    def update(self, keys_pressed: dict, mouse_pos: Tuple[int, int], 
+    def update(self, keys_pressed, mouse_pos: Tuple[int, int], 
                mouse_buttons: Tuple[int, int, int], dt: float = 1.0) -> None:
         """
         Update player state for this frame.
         
         Args:
-            keys_pressed: Dictionary of key states (from pygame.key.get_pressed())
+            keys_pressed: Tuple of key states (from pygame.key.get_pressed())
             mouse_pos: (x, y) screen position of mouse
             mouse_buttons: (left, middle, right) button states
             dt: Delta time (default 1.0 for fixed 60 FPS)
@@ -86,13 +88,13 @@ class Player:
         if self.place_cooldown > 0:
             self.place_cooldown -= 1
 
-    def _handle_movement(self, keys_pressed: dict) -> None:
+    def _handle_movement(self, keys_pressed) -> None:
         """Handle WASD movement input."""
         self.velocity_x = 0
 
-        if keys_pressed.get(pygame.K_a):  # Move left
+        if keys_pressed[pygame.K_a]:  # Move left
             self.velocity_x = -MOVE_SPEED
-        if keys_pressed.get(pygame.K_d):  # Move right
+        if keys_pressed[pygame.K_d]:  # Move right
             self.velocity_x = MOVE_SPEED
 
         # Apply horizontal movement with collision
@@ -103,19 +105,21 @@ class Player:
             self.velocity_x = 0
 
         # Handle jumping
-        if keys_pressed.get(pygame.K_SPACE) and self.on_ground and not self.is_jumping:
+        if keys_pressed[pygame.K_SPACE] and self.on_ground and not self.is_jumping:
             self.velocity_y = -JUMP_POWER
             self.is_jumping = True
             self.on_ground = False
 
         # Reset jump when space is released
-        if not keys_pressed.get(pygame.K_SPACE):
+        if not keys_pressed[pygame.K_SPACE]:
             self.is_jumping = False
 
     def _apply_gravity(self) -> None:
-        """Apply gravity to vertical velocity."""
-        if self.velocity_y < MAX_FALL_SPEED:
-            self.velocity_y += GRAVITY
+        """Apply gravity to vertical velocity (not when on ground)."""
+        # Only apply gravity if not on the ground
+        if not self.on_ground:
+            if self.velocity_y < MAX_FALL_SPEED:
+                self.velocity_y += GRAVITY
 
         # Apply vertical movement
         self.y += self.velocity_y
@@ -159,10 +163,14 @@ class Player:
 
     def _check_collision(self, x: float, y: float) -> bool:
         """Check if player would collide with solid tiles at (x, y)."""
+        # Use scaled display dimensions for collision
+        display_width = PLAYER_WIDTH * PIXEL_SCALE
+        display_height = PLAYER_HEIGHT * PIXEL_SCALE
+        
         player_left = int(x)
-        player_right = int(x + PLAYER_WIDTH - 1)
+        player_right = int(x + display_width - 1)
         player_top = int(y)
-        player_bottom = int(y + PLAYER_HEIGHT - 1)
+        player_bottom = int(y + display_height - 1)
 
         tile_left = player_left // TILE_SIZE
         tile_right = player_right // TILE_SIZE
@@ -283,7 +291,7 @@ class Player:
 
     def draw(self, surface: pygame.Surface, camera_offset: Tuple[int, int]) -> None:
         """
-        Draw player as a cyan rectangle.
+        Draw player with 2x pixel scaling.
         
         Args:
             surface: Pygame surface to draw on
@@ -292,11 +300,17 @@ class Player:
         draw_x = int(self.x - camera_offset[0])
         draw_y = int(self.y - camera_offset[1])
         
+        # Scale native sprite dimensions to display size
+        display_width = PLAYER_WIDTH * PIXEL_SCALE
+        display_height = PLAYER_HEIGHT * PIXEL_SCALE
+        
         pygame.draw.rect(surface, (0, 255, 255), 
-                        (draw_x, draw_y, PLAYER_WIDTH, PLAYER_HEIGHT))
+                        (draw_x, draw_y, display_width, display_height))
 
     def get_tile_pos(self) -> Tuple[int, int]:
-        """Get player's tile position (roughly center of player)."""
-        center_x = int((self.x + PLAYER_WIDTH / 2) / TILE_SIZE)
-        center_y = int((self.y + PLAYER_HEIGHT / 2) / TILE_SIZE)
+        """Get player's tile position (center of player with scaled dimensions)."""
+        display_width = PLAYER_WIDTH * PIXEL_SCALE
+        display_height = PLAYER_HEIGHT * PIXEL_SCALE
+        center_x = int((self.x + display_width / 2) / TILE_SIZE)
+        center_y = int((self.y + display_height / 2) / TILE_SIZE)
         return (center_x, center_y)

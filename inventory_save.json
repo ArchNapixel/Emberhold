@@ -1,0 +1,27 @@
+{
+  "slots": [
+    {
+      "item_id": "wood",
+      "quantity": 2
+    },
+    {
+      "item_id": "dirt_block",
+      "quantity": 5
+    },
+    {
+      "item_id": "wooden_pickaxe",
+      "quantity": 1
+    },
+    {
+      "item_id": "crude_workbench",
+      "quantity": 2
+    },
+    null,
+    null,
+    null,
+    null,
+    null,
+    null
+  ],
+  "selected_slot": 0
+}
