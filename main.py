@@ -1,19 +1,16 @@
 """
 main.py - Emberhold entry point: window, game loop, and rendering.
 
-Milestone 3: mining takes time (gated by tile hardness and tool
-power), wood can be gathered from trees and crafted into a Wooden
-Pickaxe that mines faster, and the player has a proper silhouette
-instead of a flat rectangle.
+Milestone 4: real pixel art replaces the procedural placeholder shapes
+-- player animation frames, tile textures, a parallax sky, and hotbar
+icons, all loaded from assets/.
 """
 
 from typing import Tuple
 import pygame
 
-from world import (
-    World, TILE_SIZE, TILE_EMPTY, TILE_PLATFORM, TILE_WOOD,
-    SKY_COLOR, GROUND_COLOR, GRASS_COLOR, PLATFORM_COLOR, WOOD_COLOR,
-)
+import assets
+from world import World, TILE_SIZE, TILE_EMPTY, TILE_PLATFORM, TILE_WOOD
 from player import Player
 from inventory import Inventory
 from items import ITEM_DEFS, HOTBAR_ITEM_IDS, RECIPES
@@ -21,14 +18,24 @@ from items import ITEM_DEFS, HOTBAR_ITEM_IDS, RECIPES
 WINDOW_WIDTH = 800
 WINDOW_HEIGHT = 600
 FPS = 60
-BACKGROUND_COLOR = SKY_COLOR
 
 STARTING_COUNTS = {"dirt": 5, "platform": 5, "wood": 0}
 HOTBAR_SLOT_SIZE = 40
 HOTBAR_MARGIN = 8
-ITEM_COLORS = {"dirt": GROUND_COLOR, "platform": PLATFORM_COLOR, "wood": WOOD_COLOR}
+ICON_BY_ITEM = {"dirt": "icon_dirt", "platform": "icon_platform", "wood": "icon_wood"}
 
 CRAFT_RECIPE_ID = "wooden_pickaxe"  # only recipe for now; 'C' crafts it directly
+
+# Cloud decorations: (world_x, world_y, image_name). Parallax-scrolled slower than the terrain.
+CLOUD_LAYOUT = [
+    (40, 40, "cloud_small"), (260, 70, "cloud_large"), (500, 30, "cloud_small"),
+    (700, 90, "cloud_large"), (860, 50, "cloud_small"),
+]
+CLOUD_PARALLAX = 0.4
+
+CANOPY_WIDTH = 48
+CANOPY_HEIGHT = 32
+CANOPY_OVERLAP = 6  # how far the canopy's trunk stub sinks into the tree's top tile
 
 
 class Game:
@@ -40,6 +47,9 @@ class Game:
         pygame.display.set_caption("Emberhold")
         self.clock = pygame.time.Clock()
         self.running = True
+
+        assets.load()
+        self.sky_surface = pygame.transform.smoothscale(assets.backgrounds["sky"], (WINDOW_WIDTH, WINDOW_HEIGHT))
 
         self.world = World()
         self.player = Player(self.world)
@@ -98,9 +108,10 @@ class Game:
         return (int(camera_x), int(camera_y))
 
     def render(self) -> None:
-        self.screen.fill(BACKGROUND_COLOR)
         camera_offset = self._camera_offset()
 
+        self.screen.blit(self.sky_surface, (0, 0))
+        self._render_clouds(camera_offset)
         self._render_tiles(camera_offset)
         self._render_mining_progress(camera_offset)
         self._render_hover_highlight(camera_offset)
@@ -110,6 +121,13 @@ class Game:
         self._render_craft_message()
 
         pygame.display.flip()
+
+    def _render_clouds(self, camera_offset: Tuple[int, int]) -> None:
+        camera_x, camera_y = camera_offset
+        for world_x, world_y, image_name in CLOUD_LAYOUT:
+            screen_x = world_x - camera_x * CLOUD_PARALLAX
+            screen_y = world_y - camera_y * CLOUD_PARALLAX
+            self.screen.blit(assets.backgrounds[image_name], (screen_x, screen_y))
 
     def _render_hover_highlight(self, camera_offset: Tuple[int, int]) -> None:
         """Outline the tile under the mouse cursor, for mining/placing feedback."""
@@ -145,8 +163,7 @@ class Game:
 
             border_color = (255, 220, 0) if is_selected else (200, 200, 200)
             pygame.draw.rect(self.screen, (30, 30, 30), (slot_x, slot_y, HOTBAR_SLOT_SIZE, HOTBAR_SLOT_SIZE))
-            pygame.draw.rect(self.screen, ITEM_COLORS[item_id],
-                              (slot_x + 4, slot_y + 4, HOTBAR_SLOT_SIZE - 8, HOTBAR_SLOT_SIZE - 8))
+            self.screen.blit(assets.icons[ICON_BY_ITEM[item_id]], (slot_x + 4, slot_y + 4))
             pygame.draw.rect(self.screen, border_color, (slot_x, slot_y, HOTBAR_SLOT_SIZE, HOTBAR_SLOT_SIZE), 3)
 
             count_text = self.font_small.render(str(self.inventory.get_count(item_id)), True, (255, 255, 255))
@@ -154,6 +171,13 @@ class Game:
 
             key_text = self.font_small.render(str(index + 1), True, (255, 255, 255))
             self.screen.blit(key_text, (slot_x + 2, slot_y + 2))
+
+        # Equipped-tool indicator, to the right of the hotbar.
+        if self.inventory.get_count("wooden_pickaxe") > 0:
+            tool_x = start_x + total_width + HOTBAR_MARGIN * 2
+            pygame.draw.rect(self.screen, (30, 30, 30), (tool_x, slot_y, HOTBAR_SLOT_SIZE, HOTBAR_SLOT_SIZE))
+            self.screen.blit(assets.icons["icon_pickaxe"], (tool_x + 4, slot_y + 4))
+            pygame.draw.rect(self.screen, (255, 220, 0), (tool_x, slot_y, HOTBAR_SLOT_SIZE, HOTBAR_SLOT_SIZE), 3)
 
     def _render_craft_message(self) -> None:
         if self.craft_message_ticks <= 0:
@@ -171,27 +195,32 @@ class Game:
         min_tile_y = camera_y // TILE_SIZE
         max_tile_y = (camera_y + WINDOW_HEIGHT) // TILE_SIZE + 1
 
+        canopies_to_draw = []  # deferred so they draw on top of neighboring tiles
+
         for tile_y in range(min_tile_y, max_tile_y + 1):
             for tile_x in range(min_tile_x, max_tile_x + 1):
                 tile_id = self.world.get_tile(tile_x, tile_y)
                 if tile_id == TILE_EMPTY:
-                    continue  # sky shows through as the background color
+                    continue  # sky shows through
 
                 screen_x = tile_x * TILE_SIZE - camera_x
                 screen_y = tile_y * TILE_SIZE - camera_y
-                rect = (screen_x, screen_y, TILE_SIZE, TILE_SIZE)
+                tile_above_empty = self.world.get_tile(tile_x, tile_y - 1) == TILE_EMPTY
 
                 if tile_id == TILE_PLATFORM:
-                    pygame.draw.rect(self.screen, PLATFORM_COLOR, rect)
+                    self.screen.blit(assets.tiles["platform"], (screen_x, screen_y))
                 elif tile_id == TILE_WOOD:
-                    pygame.draw.rect(self.screen, WOOD_COLOR, rect)
-                    # Bark texture: a darker centerline down the trunk.
-                    pygame.draw.rect(self.screen, (75, 48, 22), (screen_x + TILE_SIZE // 2 - 1, screen_y, 2, TILE_SIZE))
+                    self.screen.blit(assets.tiles["wood_trunk"], (screen_x, screen_y))
+                    if tile_above_empty:
+                        canopies_to_draw.append((screen_x, screen_y))
                 else:
-                    pygame.draw.rect(self.screen, GROUND_COLOR, rect)
-                    # Grass cap on any ground tile with open air above it.
-                    if self.world.get_tile(tile_x, tile_y - 1) == TILE_EMPTY:
-                        pygame.draw.rect(self.screen, GRASS_COLOR, (screen_x, screen_y, TILE_SIZE, 4))
+                    image = assets.tiles["grass_top"] if tile_above_empty else assets.tiles["dirt"]
+                    self.screen.blit(image, (screen_x, screen_y))
+
+        for trunk_top_x, trunk_top_y in canopies_to_draw:
+            canopy_x = trunk_top_x + TILE_SIZE // 2 - CANOPY_WIDTH // 2
+            canopy_y = trunk_top_y - (CANOPY_HEIGHT - CANOPY_OVERLAP)
+            self.screen.blit(assets.tiles["canopy"], (canopy_x, canopy_y))
 
     def _render_debug_info(self) -> None:
         fps = self.clock.get_fps()

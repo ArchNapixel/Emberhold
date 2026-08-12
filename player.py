@@ -7,6 +7,7 @@ import math
 from typing import Optional, Tuple
 import pygame
 
+import assets
 from world import World, TILE_SIZE, TILE_EMPTY
 from inventory import Inventory
 from items import ITEM_DEFS
@@ -23,6 +24,12 @@ MINE_RANGE = 4    # tiles
 PLACE_RANGE = 4   # tiles
 PLACE_COOLDOWN_TICKS = 8  # prevents one held right-click from placing every frame
 BASE_MINE_TICKS = 30  # ticks to mine hardness-1 with bare hands (tool_power 1), ~0.5s at 60 FPS
+
+ANIM_TICKS_PER_FRAME = 6   # walk/mine frame advance rate
+IDLE_TICKS_PER_FRAME = 40  # slower blink/bob rate while standing still
+WALK_FRAMES = ["walk0", "walk1", "walk2", "walk3"]
+MINE_FRAMES = ["mine0", "mine1", "mine2"]
+IDLE_FRAMES = ["idle", "idle2"]
 
 
 class Player:
@@ -43,7 +50,7 @@ class Player:
         self.mining_target: Optional[Tuple[int, int]] = None
         self.mining_progress = 0
         self.mining_required = 0
-        self.walk_phase = 0.0  # drives the leg-swing animation
+        self.anim_timer = 0  # drives walk/mine/idle frame selection
 
     def update(self, keys_pressed) -> None:
         """Read input, apply gravity, and move with collision."""
@@ -63,10 +70,7 @@ class Player:
 
         self._move(self.velocity_x, self.velocity_y)
 
-        if self.on_ground and self.velocity_x != 0:
-            self.walk_phase += 0.35
-        else:
-            self.walk_phase = 0.0
+        self.anim_timer += 1
 
     def _move(self, dx: float, dy: float) -> None:
         # Resolve horizontal and vertical movement on separate axes so the
@@ -209,30 +213,20 @@ class Player:
         bottom = int(self.y + self.height - 1) // TILE_SIZE
         return left <= tile_x <= right and top <= tile_y <= bottom
 
+    def _current_frame_name(self) -> str:
+        """Pick the sprite frame for the current physics/action state."""
+        if self.mining_target is not None:
+            return MINE_FRAMES[(self.anim_timer // ANIM_TICKS_PER_FRAME) % len(MINE_FRAMES)]
+        if not self.on_ground:
+            return "jump"
+        if self.velocity_x != 0:
+            return WALK_FRAMES[(self.anim_timer // ANIM_TICKS_PER_FRAME) % len(WALK_FRAMES)]
+        return IDLE_FRAMES[(self.anim_timer // IDLE_TICKS_PER_FRAME) % len(IDLE_FRAMES)]
+
     def draw(self, surface: pygame.Surface, camera_offset: Tuple[int, int]) -> None:
-        """Draw a simple head/torso/legs silhouette with a walk-cycle leg swing."""
         draw_x = int(self.x - camera_offset[0])
         draw_y = int(self.y - camera_offset[1])
 
-        head_h = max(6, round(self.height * 0.28))
-        leg_h = max(8, round(self.height * 0.32))
-        body_h = self.height - head_h - leg_h
-        body_y = draw_y + head_h
-        leg_y = body_y + body_h
-
-        # Torso first so the legs can visually overlap its bottom edge.
-        pygame.draw.rect(surface, (0, 175, 175), (draw_x, body_y, self.width, body_h))
-        pygame.draw.rect(surface, (0, 140, 140), (draw_x, body_y, 3, body_h))  # shaded side edge
-
-        # Legs: swing horizontally (scissor motion) while walking on ground; tuck together in the air.
-        leg_width = self.width // 2 - 1
-        stride = round(3 * math.sin(self.walk_phase)) if self.walk_phase else 0
-        pygame.draw.rect(surface, (45, 45, 65), (draw_x + stride, leg_y, leg_width, leg_h))
-        pygame.draw.rect(surface, (45, 45, 65), (draw_x + self.width - leg_width - stride, leg_y, leg_width, leg_h))
-
-        # Head, with an eye offset toward the facing direction.
-        pygame.draw.rect(surface, (235, 195, 155), (draw_x, draw_y, self.width, head_h))
-        eye_size = 3
-        eye_x = draw_x + (self.width - eye_size - 3 if self.facing_x > 0 else 3)
-        eye_y = draw_y + head_h // 2 - eye_size // 2
-        pygame.draw.rect(surface, (30, 30, 30), (eye_x, eye_y, eye_size, eye_size))
+        frame_name = self._current_frame_name()
+        frame_set = assets.player_frames if self.facing_x >= 0 else assets.player_frames_flipped
+        surface.blit(frame_set[frame_name], (draw_x, draw_y))
