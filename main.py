@@ -1,294 +1,225 @@
 """
-main.py - Main game loop, rendering, and event handling.
+main.py - Emberhold entry point: window, game loop, and rendering.
 
-This is the entry point for the Emberhold sandbox game.
-Initializes Pygame, manages game state, and coordinates rendering.
+Milestone 3: mining takes time (gated by tile hardness and tool
+power), wood can be gathered from trees and crafted into a Wooden
+Pickaxe that mines faster, and the player has a proper silhouette
+instead of a flat rectangle.
 """
 
-import json
-import pygame
 from typing import Tuple
-import sys
+import pygame
 
-from world import World, TILE_SIZE, TICKS_PER_DAY, PIXEL_SCALE
+from world import (
+    World, TILE_SIZE, TILE_EMPTY, TILE_PLATFORM, TILE_WOOD,
+    SKY_COLOR, GROUND_COLOR, GRASS_COLOR, PLATFORM_COLOR, WOOD_COLOR,
+)
 from player import Player
 from inventory import Inventory
+from items import ITEM_DEFS, HOTBAR_ITEM_IDS, RECIPES
 
-# Constants
 WINDOW_WIDTH = 800
 WINDOW_HEIGHT = 600
 FPS = 60
-BACKGROUND_COLOR = (0, 0, 0)
+BACKGROUND_COLOR = SKY_COLOR
+
+STARTING_COUNTS = {"dirt": 5, "platform": 5, "wood": 0}
+HOTBAR_SLOT_SIZE = 40
+HOTBAR_MARGIN = 8
+ITEM_COLORS = {"dirt": GROUND_COLOR, "platform": PLATFORM_COLOR, "wood": WOOD_COLOR}
+
+CRAFT_RECIPE_ID = "wooden_pickaxe"  # only recipe for now; 'C' crafts it directly
 
 
 class Game:
-    """Main game manager."""
+    """Main game manager: owns the window, world, player, and loop."""
 
     def __init__(self):
-        """Initialize game state and Pygame."""
         pygame.init()
         self.screen = pygame.display.set_mode((WINDOW_WIDTH, WINDOW_HEIGHT))
-        pygame.display.set_caption("Emberhold - Phase 1: Minimal Sandbox")
+        pygame.display.set_caption("Emberhold")
         self.clock = pygame.time.Clock()
         self.running = True
-        self.paused = False
 
-        # Load item and recipe databases
-        with open("items.json", 'r') as f:
-            self.items_db = json.load(f)
-        with open("place_tables.json", 'r') as f:
-            self.recipes_db = json.load(f)
+        self.world = World()
+        self.player = Player(self.world)
+        self.inventory = Inventory(STARTING_COUNTS)
 
-        # Initialize world and player
-        self.world = World(self.items_db)
-        self.inventory = Inventory(self.items_db, self.recipes_db)
-        self.player = Player(self.world, self.inventory, self.items_db)
-
-        # Rendering state
-        self.font_small = pygame.font.Font(None, 14)
-        self.font_medium = pygame.font.Font(None, 18)
+        self.font_small = pygame.font.Font(None, 16)
+        self.craft_message = ""
+        self.craft_message_ticks = 0
 
     def handle_events(self) -> None:
-        """Handle pygame events (quit, key press, mouse click, etc.)."""
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 self.running = False
             elif event.type == pygame.KEYDOWN:
                 if event.key == pygame.K_ESCAPE:
                     self.running = False
-                elif event.key == pygame.K_TAB:
-                    # Toggle inventory
-                    self.inventory.toggle_inventory()
-                elif event.key == pygame.K_p:
-                    # Toggle pause
-                    self.paused = not self.paused
-                # Number keys 1-0 select hotbar slots
-                elif pygame.K_1 <= event.key <= pygame.K_0:
-                    if event.key == pygame.K_0:
-                        slot_index = 9
-                    else:
-                        slot_index = event.key - pygame.K_1
-                    self.inventory.select_slot(slot_index)
-                # Crafting shortcuts
+                elif event.key == pygame.K_1:
+                    self.inventory.select(0)
+                elif event.key == pygame.K_2:
+                    self.inventory.select(1)
+                elif event.key == pygame.K_3:
+                    self.inventory.select(2)
                 elif event.key == pygame.K_c:
-                    # Test crafting
-                    if self.inventory.craft_recipe("crude_workbench"):
-                        print("[CRAFT] Made Crude Workbench!")
-                    else:
-                        print("[CRAFT] Not enough materials for Crude Workbench")
+                    self._try_craft(CRAFT_RECIPE_ID)
+
+    def _try_craft(self, recipe_id: str) -> None:
+        item_name = ITEM_DEFS[recipe_id]["name"]
+        if self.inventory.craft(recipe_id):
+            self.craft_message = f"Crafted {item_name}!"
+        else:
+            recipe = RECIPES[recipe_id]
+            needed_str = ", ".join(f"{qty} {ITEM_DEFS[i]['name']}" for i, qty in recipe.items())
+            self.craft_message = f"Need {needed_str} for {item_name}"
+        self.craft_message_ticks = FPS * 2  # show for ~2 seconds
 
     def update(self) -> None:
-        """Update game state."""
-        if self.paused:
-            return
-
-        # Get input
         keys_pressed = pygame.key.get_pressed()
-        mouse_pos = pygame.mouse.get_pos()
+        self.player.update(keys_pressed)
+
+        camera_offset = self._camera_offset()
+        mouse_screen_x, mouse_screen_y = pygame.mouse.get_pos()
+        mouse_world_pos = (mouse_screen_x + camera_offset[0], mouse_screen_y + camera_offset[1])
         mouse_buttons = pygame.mouse.get_pressed()
+        self.player.handle_interact(mouse_world_pos, mouse_buttons, self.inventory)
 
-        # Update player
-        self.player.update(keys_pressed, mouse_pos, mouse_buttons)
+        if self.craft_message_ticks > 0:
+            self.craft_message_ticks -= 1
 
-        # Update world time
-        is_dawn = self.world.update_tick()
-        if is_dawn:
-            print(f"[DAY {self.world.day_count}] Dawn breaks...")
-            self.world.save()
-            self.inventory.save()
-            print("[SAVE] World and inventory saved")
+    def _camera_offset(self) -> Tuple[int, int]:
+        world_width_px, world_height_px = self.world.size_px()
+
+        camera_x = self.player.x + self.player.width / 2 - WINDOW_WIDTH / 2
+        camera_y = self.player.y + self.player.height / 2 - WINDOW_HEIGHT / 2
+        camera_x = max(0, min(camera_x, world_width_px - WINDOW_WIDTH))
+        camera_y = max(0, min(camera_y, world_height_px - WINDOW_HEIGHT))
+        return (int(camera_x), int(camera_y))
 
     def render(self) -> None:
-        """Render all game elements."""
         self.screen.fill(BACKGROUND_COLOR)
+        camera_offset = self._camera_offset()
 
-        # Calculate camera offset (center on player)
-        camera_x = max(0, min(
-            self.player.x + 7 - WINDOW_WIDTH // 2,
-            self.world.tile_grid[0].__len__() * TILE_SIZE - WINDOW_WIDTH
-        ))
-        camera_y = max(0, min(
-            self.player.y + 11 - WINDOW_HEIGHT // 2,
-            len(self.world.tile_grid) * TILE_SIZE - WINDOW_HEIGHT
-        ))
-        camera_offset = (camera_x, camera_y)
-
-        # Render world tiles
         self._render_tiles(camera_offset)
-
-        # Render player
+        self._render_mining_progress(camera_offset)
+        self._render_hover_highlight(camera_offset)
         self.player.draw(self.screen, camera_offset)
-
-        # Render UI (hotbar always visible, debug always visible)
-        self._render_hotbar()
         self._render_debug_info()
-
-        # Render inventory UI if open
-        if self.inventory.inventory_open:
-            self._render_inventory_ui()
+        self._render_hotbar()
+        self._render_craft_message()
 
         pygame.display.flip()
 
+    def _render_hover_highlight(self, camera_offset: Tuple[int, int]) -> None:
+        """Outline the tile under the mouse cursor, for mining/placing feedback."""
+        mouse_screen_x, mouse_screen_y = pygame.mouse.get_pos()
+        tile_x = (mouse_screen_x + camera_offset[0]) // TILE_SIZE
+        tile_y = (mouse_screen_y + camera_offset[1]) // TILE_SIZE
+        screen_x = tile_x * TILE_SIZE - camera_offset[0]
+        screen_y = tile_y * TILE_SIZE - camera_offset[1]
+        pygame.draw.rect(self.screen, (255, 255, 255), (screen_x, screen_y, TILE_SIZE, TILE_SIZE), 2)
+
+    def _render_mining_progress(self, camera_offset: Tuple[int, int]) -> None:
+        """Darken the tile being mined proportionally to how close it is to breaking."""
+        progress = self.player.get_mining_progress()
+        if progress is None:
+            return
+        (tile_x, tile_y), fraction = progress
+        screen_x = tile_x * TILE_SIZE - camera_offset[0]
+        screen_y = tile_y * TILE_SIZE - camera_offset[1]
+
+        overlay = pygame.Surface((TILE_SIZE, TILE_SIZE), pygame.SRCALPHA)
+        overlay.fill((0, 0, 0, int(160 * fraction)))
+        self.screen.blit(overlay, (screen_x, screen_y))
+        pygame.draw.rect(self.screen, (255, 255, 255), (screen_x, screen_y, TILE_SIZE, TILE_SIZE), 1)
+
+    def _render_hotbar(self) -> None:
+        total_width = len(HOTBAR_ITEM_IDS) * HOTBAR_SLOT_SIZE + (len(HOTBAR_ITEM_IDS) - 1) * HOTBAR_MARGIN
+        start_x = (WINDOW_WIDTH - total_width) // 2
+        slot_y = WINDOW_HEIGHT - HOTBAR_SLOT_SIZE - 10
+
+        for index, item_id in enumerate(HOTBAR_ITEM_IDS):
+            slot_x = start_x + index * (HOTBAR_SLOT_SIZE + HOTBAR_MARGIN)
+            is_selected = index == self.inventory.selected_index
+
+            border_color = (255, 220, 0) if is_selected else (200, 200, 200)
+            pygame.draw.rect(self.screen, (30, 30, 30), (slot_x, slot_y, HOTBAR_SLOT_SIZE, HOTBAR_SLOT_SIZE))
+            pygame.draw.rect(self.screen, ITEM_COLORS[item_id],
+                              (slot_x + 4, slot_y + 4, HOTBAR_SLOT_SIZE - 8, HOTBAR_SLOT_SIZE - 8))
+            pygame.draw.rect(self.screen, border_color, (slot_x, slot_y, HOTBAR_SLOT_SIZE, HOTBAR_SLOT_SIZE), 3)
+
+            count_text = self.font_small.render(str(self.inventory.get_count(item_id)), True, (255, 255, 255))
+            self.screen.blit(count_text, (slot_x + HOTBAR_SLOT_SIZE - 16, slot_y + HOTBAR_SLOT_SIZE - 16))
+
+            key_text = self.font_small.render(str(index + 1), True, (255, 255, 255))
+            self.screen.blit(key_text, (slot_x + 2, slot_y + 2))
+
+    def _render_craft_message(self) -> None:
+        if self.craft_message_ticks <= 0:
+            return
+        text_surf = self.font_small.render(self.craft_message, True, (255, 255, 255))
+        text_rect = text_surf.get_rect(center=(WINDOW_WIDTH // 2, WINDOW_HEIGHT - HOTBAR_SLOT_SIZE - 30))
+        pygame.draw.rect(self.screen, (30, 30, 30), text_rect.inflate(12, 8))
+        self.screen.blit(text_surf, text_rect)
+
     def _render_tiles(self, camera_offset: Tuple[int, int]) -> None:
-        """
-        Render visible tiles.
-        
-        Args:
-            camera_offset: (offset_x, offset_y) for camera positioning
-        """
         camera_x, camera_y = camera_offset
 
-        # Calculate visible tile range
-        min_tile_x = int(camera_x // TILE_SIZE)
-        max_tile_x = int((camera_x + WINDOW_WIDTH) // TILE_SIZE) + 1
-        min_tile_y = int(camera_y // TILE_SIZE)
-        max_tile_y = int((camera_y + WINDOW_HEIGHT) // TILE_SIZE) + 1
+        min_tile_x = camera_x // TILE_SIZE
+        max_tile_x = (camera_x + WINDOW_WIDTH) // TILE_SIZE + 1
+        min_tile_y = camera_y // TILE_SIZE
+        max_tile_y = (camera_y + WINDOW_HEIGHT) // TILE_SIZE + 1
 
-        # Render tiles
         for tile_y in range(min_tile_y, max_tile_y + 1):
             for tile_x in range(min_tile_x, max_tile_x + 1):
                 tile_id = self.world.get_tile(tile_x, tile_y)
-                tile_data = self.world.get_tile_data(tile_id)
+                if tile_id == TILE_EMPTY:
+                    continue  # sky shows through as the background color
 
-                if tile_data and tile_id != 0:  # Don't render air
-                    screen_x = tile_x * TILE_SIZE - int(camera_x)
-                    screen_y = tile_y * TILE_SIZE - int(camera_y)
+                screen_x = tile_x * TILE_SIZE - camera_x
+                screen_y = tile_y * TILE_SIZE - camera_y
+                rect = (screen_x, screen_y, TILE_SIZE, TILE_SIZE)
 
-                    pygame.draw.rect(
-                        self.screen,
-                        tile_data.color,
-                        (screen_x, screen_y, TILE_SIZE, TILE_SIZE)
-                    )
-                    # Draw tile border for clarity
-                    pygame.draw.rect(
-                        self.screen,
-                        (50, 50, 50),
-                        (screen_x, screen_y, TILE_SIZE, TILE_SIZE),
-                        1
-                    )
-
-    def _render_hotbar(self) -> None:
-        """Render the 10-slot hotbar at the bottom of the screen."""
-        from inventory import HOTBAR_X_START, HOTBAR_Y, HOTBAR_WIDTH, HOTBAR_HEIGHT
-
-        for slot_index in range(10):
-            slot_x = HOTBAR_X_START + slot_index * HOTBAR_WIDTH
-            slot_y = HOTBAR_Y
-
-            # Draw slot background
-            is_selected = slot_index == self.inventory.selected_slot
-            bg_color = (255, 200, 0) if is_selected else (100, 100, 100)
-            pygame.draw.rect(self.screen, bg_color, 
-                           (slot_x, slot_y, HOTBAR_WIDTH, HOTBAR_HEIGHT))
-            pygame.draw.rect(self.screen, (200, 200, 200), 
-                           (slot_x, slot_y, HOTBAR_WIDTH, HOTBAR_HEIGHT), 2)
-
-            # Draw item in slot
-            item_stack = self.inventory.slots[slot_index]
-            if item_stack:
-                item_name = self.items_db["items"].get(item_stack.item_id, {}).get("name", "?")
-                
-                # Shorten item name for display
-                display_name = item_name[:8]
-                name_text = self.font_small.render(display_name, True, (255, 255, 255))
-                self.screen.blit(name_text, (slot_x + 2, slot_y + 2))
-
-                # Draw quantity
-                qty_text = self.font_small.render(str(item_stack.quantity), True, (255, 255, 255))
-                self.screen.blit(qty_text, (slot_x + HOTBAR_WIDTH - 16, slot_y + HOTBAR_HEIGHT - 14))
-
-            # Draw slot number
-            slot_num = (slot_index + 1) % 10  # 1-9, then 0
-            num_text = self.font_small.render(str(slot_num), True, (200, 200, 200))
-            self.screen.blit(num_text, (slot_x + HOTBAR_WIDTH - 12, slot_y + 2))
+                if tile_id == TILE_PLATFORM:
+                    pygame.draw.rect(self.screen, PLATFORM_COLOR, rect)
+                elif tile_id == TILE_WOOD:
+                    pygame.draw.rect(self.screen, WOOD_COLOR, rect)
+                    # Bark texture: a darker centerline down the trunk.
+                    pygame.draw.rect(self.screen, (75, 48, 22), (screen_x + TILE_SIZE // 2 - 1, screen_y, 2, TILE_SIZE))
+                else:
+                    pygame.draw.rect(self.screen, GROUND_COLOR, rect)
+                    # Grass cap on any ground tile with open air above it.
+                    if self.world.get_tile(tile_x, tile_y - 1) == TILE_EMPTY:
+                        pygame.draw.rect(self.screen, GRASS_COLOR, (screen_x, screen_y, TILE_SIZE, 4))
 
     def _render_debug_info(self) -> None:
-        """Render debug info (FPS, position, etc.) at top-left."""
         fps = self.clock.get_fps()
-        player_tile_x, player_tile_y = self.player.get_tile_pos()
-        held_item = self.inventory.get_held_item_id() or "Empty"
-        tool_power = self.inventory.get_held_tool_power()
+        tile_x, tile_y = self.player.get_tile_pos()
+        selected_item_id = self.inventory.selected_item_id()
+        has_pickaxe = self.inventory.get_count("wooden_pickaxe") > 0
+        tool_name = "Wooden Pickaxe" if has_pickaxe else "Bare Hands"
 
-        debug_lines = [
+        lines = [
             f"FPS: {fps:.1f}",
-            f"Player: ({player_tile_x}, {player_tile_y})",
-            f"Held: {held_item} (Power: {tool_power})",
-            f"Day: {self.world.day_count} (Tick: {self.world.current_tick}/{TICKS_PER_DAY})",
-            f"Inventory: {sum(1 for s in self.inventory.slots if s)} items",
+            f"Player tile: ({tile_x}, {tile_y})",
+            f"Selected: {ITEM_DEFS[selected_item_id]['name']}  |  Tool: {tool_name}",
+            "A/D move, Space jump, LClick mine (hold), RClick place, 1-3 select, C craft, ESC quit",
         ]
-
         y_offset = 5
-        for line in debug_lines:
+        for line in lines:
             text_surf = self.font_small.render(line, True, (255, 255, 255))
             self.screen.blit(text_surf, (5, y_offset))
             y_offset += 16
 
-    def _render_inventory_ui(self) -> None:
-        """Render inventory UI overlay."""
-        # Semi-transparent overlay
-        overlay = pygame.Surface((WINDOW_WIDTH, WINDOW_HEIGHT))
-        overlay.set_alpha(200)
-        overlay.fill((50, 50, 50))
-        self.screen.blit(overlay, (0, 0))
-
-        # Title
-        title_text = self.font_medium.render("INVENTORY", True, (255, 255, 255))
-        self.screen.blit(title_text, (20, 20))
-
-        # List all items
-        y_offset = 50
-        for slot_index, item_stack in enumerate(self.inventory.slots):
-            if item_stack:
-                item_name = self.items_db["items"].get(item_stack.item_id, {}).get("name", "?")
-                text = f"{slot_index + 1}: {item_name} x{item_stack.quantity}"
-                text_surf = self.font_small.render(text, True, (255, 255, 255))
-                self.screen.blit(text_surf, (40, y_offset))
-                y_offset += 20
-
-        # List recipes
-        recipe_title = self.font_medium.render("RECIPES", True, (255, 255, 255))
-        self.screen.blit(recipe_title, (400, 20))
-
-        y_offset = 50
-        for recipe_id, recipe_info in self.inventory.get_recipes().items():
-            inputs_str = ", ".join(f"{count} {item_id}" 
-                                   for item_id, count in recipe_info.get("inputs", {}).items())
-            outputs_str = ", ".join(f"{count} {item_id}" 
-                                    for item_id, count in recipe_info.get("outputs", {}).items())
-            
-            text = f"{recipe_id}: {inputs_str} → {outputs_str}"
-            text_surf = self.font_small.render(text, True, (255, 255, 255))
-            self.screen.blit(text_surf, (420, y_offset))
-            y_offset += 20
-
-        # Instructions
-        instructions = [
-            "Press C to craft (4 Wood → Crude Workbench)",
-            "Left Click to mine, Right Click to place",
-            "Press TAB to close inventory",
-        ]
-        y_offset = WINDOW_HEIGHT - 70
-        for instruction in instructions:
-            text_surf = self.font_small.render(instruction, True, (200, 200, 200))
-            self.screen.blit(text_surf, (20, y_offset))
-            y_offset += 16
-
     def run(self) -> None:
-        """Main game loop."""
-        print("[GAME] Emberhold Phase 1 starting...")
-        print("[GAME] Controls: WASD=Move, Space=Jump, LClick=Mine, RClick=Place")
-        print("[GAME] Keys: 1-0=Hotbar, Tab=Inventory, C=Craft, P=Pause, ESC=Quit")
-
+        print("[GAME] Emberhold starting...")
+        print("[GAME] Controls: A/D move, Space jump, LClick mine (hold), RClick place, 1-3 select, C craft, ESC quit")
         while self.running:
             self.handle_events()
             self.update()
             self.render()
             self.clock.tick(FPS)
-
-        # Save on exit
-        print("[GAME] Exiting... Saving world and inventory")
-        self.world.save()
-        self.inventory.save()
         pygame.quit()
         print("[GAME] Goodbye!")
 
